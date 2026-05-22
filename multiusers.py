@@ -28,7 +28,6 @@ from supabase import Client, create_client
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENV_PATH = REPO_ROOT / ".env"
 LOGO_PATH = REPO_ROOT / "logo.png"
-LOG_DIR = REPO_ROOT / "logs"
 MODEL_NAME = "gpt-4o-mini"
 VECTOR_BATCH = 10
 CHATBOT_TITLE = "기획예산처 RAG 챗봇"
@@ -36,23 +35,51 @@ CHATBOT_TITLE = "기획예산처 RAG 챗봇"
 load_dotenv(dotenv_path=ENV_PATH)
 
 
+def _resolve_log_dir() -> Path | None:
+    """쓰기 가능한 로그 디렉터리. Streamlit Cloud 등 읽기 전용 배포 환경 대응."""
+    app_dir = Path(__file__).resolve().parent
+    candidates = [
+        app_dir / "logs",
+        REPO_ROOT / "logs",
+        Path(tempfile.gettempdir()) / "multiusers_logs",
+    ]
+    seen: set[Path] = set()
+    for d in candidates:
+        try:
+            resolved = d.resolve()
+        except OSError:
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        try:
+            resolved.mkdir(parents=True, exist_ok=True)
+            probe = resolved / ".write_probe"
+            probe.write_text("", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return resolved
+        except OSError:
+            continue
+    return None
+
+
 def _setup_logging() -> logging.Logger:
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_dir = _resolve_log_dir()
     log_name = f"multiusers_{datetime.now().strftime('%Y%m%d')}.log"
-    log_path = LOG_DIR / log_name
 
     root = logging.getLogger()
     root.handlers.clear()
     root.setLevel(logging.WARNING)
 
     fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    fh = logging.FileHandler(log_path, encoding="utf-8")
-    fh.setLevel(logging.WARNING)
-    fh.setFormatter(fmt)
+    if log_dir is not None:
+        fh = logging.FileHandler(log_dir / log_name, encoding="utf-8")
+        fh.setLevel(logging.WARNING)
+        fh.setFormatter(fmt)
+        root.addHandler(fh)
     ch = logging.StreamHandler()
     ch.setLevel(logging.WARNING)
     ch.setFormatter(fmt)
-    root.addHandler(fh)
     root.addHandler(ch)
 
     for name in ("httpx", "httpcore", "urllib3", "openai", "langchain", "langchain_openai"):
